@@ -110,7 +110,7 @@ The design is a streaming complementary filter with O(1) memory per row:
 
 ## Validation
 
-**35 contract tests** cover: one pose per row, no appended poses, all-zero/NaN blind rows, accel-first/headerless input, s/ms timestamps, accel in g, duplicated/stuck/garbage rows, dropouts, zip (incl. Windows paths), CRLF, UTF-8 BOM, every call form, smoother-failure fallback:
+**39 contract tests** cover: one pose per row, no appended poses, all-zero/NaN blind rows, accel-first/headerless input, s/ms timestamps, accel in g, duplicated/stuck/garbage rows, dropouts, zip (incl. Windows paths), CRLF, UTF-8 BOM, every call form, smoother-failure fallback:
 
 ```bash
 python tools/test_contract.py

@@ -10,10 +10,8 @@ Handles ZIP64 archives and archives that contain per-sequence inner zips
 inflating the member stream otherwise).
 """
 import argparse
-import io
 import os
 import struct
-import urllib.request
 import zlib
 
 WANT = ("imu0/data.csv", "state_groundtruth_estimate0/data.csv", "vicon0/data.csv", "leica0/data.csv")
@@ -93,7 +91,7 @@ def central_directory(src):
             while q + 4 <= len(extra):
                 hid, hl = struct.unpack("<HH", extra[q:q + 4])
                 if hid == 1:
-                    vals = list(struct.unpack("<%dQ" % (hl // 8), extra[q + 4:q + 4 + hl]))
+                    vals = list(struct.unpack("<%dQ" % (hl // 8), extra[q + 4:q + 4 + hl // 8 * 8]))
                     if usize == 0xFFFFFFFF: usize = vals.pop(0)
                     if csize == 0xFFFFFFFF: csize = vals.pop(0)
                     if loff == 0xFFFFFFFF: loff = vals.pop(0)
@@ -172,7 +170,7 @@ def fetch_compressed_inner(src, e, full, out_dir):
         with zipfile.ZipFile(tmp.name) as z:
             for name in z.namelist():
                 if any(name.endswith(w) for w in WANT):
-                    dst = os.path.join(base, name)
+                    dst = safe_join(base, name)
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     with open(dst, "wb") as f:
                         f.write(z.read(name))
@@ -182,6 +180,15 @@ def fetch_compressed_inner(src, e, full, out_dir):
     finally:
         tmp.close()
         os.remove(tmp.name)
+
+
+def safe_join(root, rel):
+    """Join an archive member name below root; reject names that escape it."""
+    dst = os.path.join(root, rel)
+    base = os.path.abspath(root)
+    if os.path.commonpath([base, os.path.abspath(dst)]) != base:
+        raise IOError("unsafe path in archive: " + rel)
+    return dst
 
 
 def walk(src, prefix, match, out_dir, list_only, depth=0):
@@ -207,7 +214,7 @@ def walk(src, prefix, match, out_dir, list_only, depth=0):
         if list_only:
             continue
         rel = full.replace("!/", "/").replace(".zip/", "/")
-        dst = os.path.join(out_dir, rel)
+        dst = safe_join(out_dir, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "wb") as f:
             f.write(extract(src, e))

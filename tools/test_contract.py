@@ -137,6 +137,19 @@ def cli_tests(base, n, e_ref):
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     ok &= check("smoother failure falls back to a full causal trajectory",
                 r.returncode == 0 and "injected" in r.stdout and len(read(out)) == n)
+    out = os.path.join(d, "h.txt")
+    r = call(["--threads", "1", csv, "-o", out])
+    ok &= check("unknown flag before the input does not swallow it", r.returncode == 0 and read(out) == e_ref)
+    meta = os.path.join(d, "set.json")
+    r = call([csv, "-o", out, "--set=tau_v=2", "--metadata", meta])
+    with open(meta) as f:
+        ok &= check("--set=KEY=VAL is applied", r.returncode == 0 and '"tau_v": 2.0' in f.read())
+    with open(csv, "rb") as f:
+        before = f.read()
+    r = call([csv, csv])
+    with open(csv, "rb") as f:
+        ok &= check("output equal to input is refused, input untouched",
+                    r.returncode != 0 and f.read() == before)
     r = call([os.path.join(d, "does_not_exist.csv")])
     ok &= check("missing input fails with a non-zero exit code", r.returncode != 0)
     return ok
@@ -215,6 +228,11 @@ def main():
     ok &= check("out-of-order row keeps a pose", len(e) == n)
     e = run(base, "--no-smooth")
     ok &= check("--no-smooth (causal) also one pose per row", len(e) == n)
+    # still start, then motionless again in flight: only an enabled ZUPT reacts
+    pause = base[:800] + ["%d,0.001,0.001,0.001,0,0,%.6f" % (T0 + k * DT, 9.81 + 1e-4 * (k % 2))
+                          for k in range(800, n)]
+    ok &= check("--set static_hold_s changes the in-flight ZUPT",
+                run(pause) != run(pause, "--set", "static_hold_s=0.3"))
     ok &= cli_tests(base, n, e_ref)
     print("ALL PASS" if ok else "SOME TESTS FAILED")
     return 0 if ok else 1

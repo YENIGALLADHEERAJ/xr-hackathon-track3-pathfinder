@@ -11,7 +11,7 @@ team_name.zip
     └── README.md              # method, output contract, budgets
 ```
 
-The repository also contains `tools/` (validation only; numpy), a `Dockerfile`, CI, `DEMO_SCRIPT.md`, and `docs/`.
+The repository also contains `tools/` (validation only; numpy), a `Dockerfile`, CI, and `docs/`.
 
 ## Run
 
@@ -45,10 +45,10 @@ docker build -t pathfinder .
 Put `evaluation_dataset.zip` in a folder named `data`, then run from the folder that contains `data`:
 
 ```bash
-docker run --rm -v "$PWD/data:/data" pathfinder evaluation_dataset.zip -o estimated_trajectory.txt --metadata metadata.json
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/data" pathfinder evaluation_dataset.zip -o estimated_trajectory.txt --metadata metadata.json
 ```
 
-All call forms in the table above work inside the container. `docker run --rm pathfinder --help` lists the options.
+`--user` lets the non-root container write into your folder on Linux (leave it out in Windows PowerShell). All call forms in the table above work inside the container. `docker run --rm pathfinder --help` lists the options.
 
 **Building the submission bundle** in one step:
 
@@ -148,7 +148,7 @@ See `src/README.md` for the full method documentation. Summary:
 
 ## Verification
 
-**35 contract tests** cover: one pose per row, no appended poses, all-zero and NaN blind rows, accel-first and headerless input, s/ms timestamps, accelerometer in g, duplicated, stuck and garbage rows, dropouts, zip (including Windows-style paths), CRLF and a UTF-8 BOM, every call form, and the smoother-failure fallback:
+**39 contract tests** cover: one pose per row, no appended poses, all-zero and NaN blind rows, accel-first and headerless input, s/ms timestamps, accelerometer in g, duplicated, stuck and garbage rows, dropouts, zip (including Windows-style paths), CRLF and a UTF-8 BOM, every call form, and the smoother-failure fallback:
 
 ```bash
 python tools/test_contract.py
@@ -171,7 +171,7 @@ CI (`.github/workflows/ci.yml`) runs the contract tests on Ubuntu and Windows, c
 
 ## Demo
 
-See `DEMO_SCRIPT.md` for a complete 2:30-minute demo script with timestamps, terminal commands, and slide content.
+The demo video is linked in [`Demo_video`](Demo_video); the slides are in [`docs/`](docs).
 
 ## Known Limitations
 

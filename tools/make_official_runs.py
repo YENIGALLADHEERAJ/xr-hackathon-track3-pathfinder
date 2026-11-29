@@ -100,8 +100,7 @@ def main():
     gt_ok = (gts[k + 1] - gts[k]) <= 50_000_000
     t0 = ts[0] * 1e-9
     T = (ts[-1] - ts[0]) * 1e-9
-    tag = a.tag or os.path.basename(os.path.normpath(a.seq)).split("_")[0] + os.path.basename(
-        os.path.normpath(a.seq)).split("_")[1]
+    tag = a.tag or "".join(os.path.basename(os.path.abspath(a.seq)).split("_")[:2])
 
     for mode in a.modes:
         for lvl in a.levels:

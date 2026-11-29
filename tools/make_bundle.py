@@ -19,9 +19,11 @@ requires:
 import argparse
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,9 +39,15 @@ def main():
     ap.add_argument("--out", default=".", help="folder to write the bundle into")
     ap.add_argument("--gyro-deg", action="store_true")
     a = ap.parse_args()
-    stage = os.path.join(a.out, a.team)
-    if os.path.exists(stage):
-        shutil.rmtree(stage)
+    if not re.fullmatch(r"\w[\w.-]*", a.team):
+        ap.error("team must be a plain name (letters, digits, _ . -), e.g. CollegeName_TeamName")
+    os.makedirs(a.out, exist_ok=True)
+    # stage in a private temporary folder: nothing of the user's is ever removed
+    with tempfile.TemporaryDirectory(prefix="pathfinder_bundle_") as stage:
+        build(a, stage)
+
+
+def build(a, stage):
     os.makedirs(os.path.join(stage, "src"))
     traj = os.path.join(stage, "estimated_trajectory.txt")
     meta = os.path.join(stage, "metadata.json")
@@ -49,9 +57,11 @@ def main():
     subprocess.run(cmd, check=True)
 
     # ---- verify the contract against the input itself ----
-    fmt, rows = M.open_rows(M.open_imu_csv(a.dataset), a.gyro_deg)
-    want = [M.fmt_ts(ts) for ts, _ in rows]
-    got = [l.split() for l in open(traj) if not l.startswith("#")]
+    with M.open_imu_csv(a.dataset) as stream:
+        fmt, rows = M.open_rows(stream, a.gyro_deg)
+        want = [M.fmt_ts(ts) for ts, _ in rows]
+    with open(traj) as f:
+        got = [l.split() for l in f if not l.startswith("#")]
     problems = []
     if len(got) != len(want):
         problems.append("row count: %d poses for %d IMU rows" % (len(got), len(want)))

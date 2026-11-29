@@ -6,7 +6,6 @@ with a held-out validation set.
     python tune.py <workdir> [--rounds 2]
 """
 import argparse
-import itertools
 import json
 import os
 import subprocess

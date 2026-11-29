@@ -43,7 +43,6 @@ import os
 import struct
 import sys
 import time
-from array import array
 
 # zipfile, decimal, json, platform and tempfile are imported only where they are
 # needed: together with argparse they would add ~3 MB to the heap at start-up.
@@ -177,8 +176,7 @@ class PathFinder:
         "_tau_n", "_tau_c", "_tau_fd", "_tau_spread",
         "_spread_lo", "_spread_hi", "_vib_lo", "_vib_hi",
         "_drag_warm", "_drag_gain", "_drag",
-        "_tau_vs", "_tau_ps", "_tau_vbs", "_horizon_s",
-        "_out_gain", "_shrink_gamma", "_gravity", "_g15",
+        "_out_gain", "_shrink_gamma", "_static_hold_s",
         "_inv_tau_v", "_inv_tau_p", "_inv_tau_vb", "_inv_tau_wb",
         "_inv_tau_ba", "_inv_tau_aw", "_inv_tau_n", "_inv_tau_c",
         "_inv_tau_fd", "_inv_tau_spread",
@@ -192,7 +190,7 @@ class PathFinder:
     )
 
     def __init__(self, prm):
-        self.p = prm
+        p = self.p = prm
         self._qw, self._qx, self._qy, self._qz = 1.0, 0.0, 0.0, 0.0
         self.pos = [0.0, 0.0, 0.0]
         self.v = [0.0, 0.0, 0.0]
@@ -242,14 +240,9 @@ class PathFinder:
         self._drag_warm = p["drag_warm"]
         self._drag_gain = p["drag_gain"]
         self._drag = p["drag"]
-        self._tau_vs = p["tau_vs"]
-        self._tau_ps = p["tau_ps"]
-        self._tau_vbs = p["tau_vbs"]
-        self._horizon_s = p["horizon_s"]
         self._out_gain = p["out_gain"]
         self._shrink_gamma = p["shrink_gamma"]
-        self._gravity = 9.81
-        self._g15 = 0.15 * 9.81          # 0.15 * g, precomputed for trust calc
+        self._static_hold_s = p["static_hold_s"]
         # --- precomputed inverse time constants (avoid division per sample) ---
         self._inv_tau_v = 1.0 / p["tau_v"]
         self._inv_tau_p = 1.0 / p["tau_p"]
@@ -265,6 +258,7 @@ class PathFinder:
         self._inv_tau_ps = 1.0 / p["tau_ps"]
         self._inv_tau_vbs = 1.0 / p["tau_vbs"]
 
+        self.init_static = False
         # dead-reckoning state
         self.tb = 0.0                      # time spent blind
         self.v_hold = [0.0, 0.0, 0.0]
@@ -357,7 +351,7 @@ class PathFinder:
             lg = self.last_good
             if (self._interp_max > 0.0 and m is not None and lg is not None and k > 0
                     and (ts - self.last_good_ts) * 1e-9 <= self._interp_max):
-                mg = m if synthetic else self._gate_inline(m, dtn)
+                mg = m if synthetic else self._gate(m, dtn)
                 if mg is not None:          # fill the gap by interpolating the measurements
                     span = float(ts - self.last_good_ts)
                     sub = gap / k
@@ -382,7 +376,7 @@ class PathFinder:
                     self._blind(sub)
             dt = dtn
         if not synthetic:
-            m = self._gate_inline(m, dt)
+            m = self._gate(m, dt)
         if m is None:
             self.n_invalid += 1
             self._blind(dt)
@@ -391,53 +385,6 @@ class PathFinder:
             self._propagate(dt, m)
             if not synthetic:
                 self.last_good, self.last_good_ts = list(m), ts
-
-    def _gate_inline(self, m, dt):
-        """Inlined spike gate: replaces _gate() call to avoid method overhead."""
-        if m is None:
-            return None
-        if m == self.last_raw:
-            self.stale += 1
-        else:
-            self.stale = 0
-            self.last_raw = m
-        if self.stale >= 3:                 # frozen sensor
-            return None
-        if (m[3] == 0.0 and m[4] == 0.0 and m[5] == 0.0):
-            return None
-        for i in range(3):
-            if abs(m[i]) > GYRO_MAX or abs(m[3 + i]) > ACC_MAX:
-                return None
-        ref = self.ref
-        if ref is None:
-            self.ref = list(m)
-            return m
-        if self.tb > 0.0:                   # after a dropout the old reference is stale
-            self.ref = list(m)
-            self.rej = [0] * 6
-            return m
-        k = self._spike_k
-        a = dt / 0.5
-        if a > 1.0:
-            a = 1.0
-        out = list(m)
-        dn = self.dn
-        rej = self.rej
-        for i in range(6):
-            d = m[i] - ref[i]
-            floor = 0.5 if i < 3 else 3.0
-            # impulsive spike -> hold reference; a persistent level change
-            # (3 consecutive rejections) is real and is accepted
-            if abs(d) > k * dn[i] + floor and rej[i] < 2:
-                out[i] = ref[i]
-                rej[i] += 1
-                self.n_spikes += 1
-            else:
-                if rej[i] == 0:
-                    dn[i] += a * (abs(d) - dn[i])
-                rej[i] = 0
-                ref[i] = m[i]
-        return out
 
     # ---------------- offline gap filling for invalid rows ----------------
     def _prevalid(self, m):
@@ -559,9 +506,9 @@ class PathFinder:
     def _propagate(self, dt, m):
         # --- hoist all state to locals (avoid self. attribute lookups) ---
         bg = self.bg; ba = self.ba; v = self.v; pos = self.pos
-        ws = self.ws; vs = self.vs; dn = self.dn; rej = self.rej
+        ws = self.ws; vs = self.vs; dn = self.dn
         fbar = self.fbar; lc = self.lc; fd = self.fd; mw = self.mw
-        g = self.g; g15 = self._g15
+        g = self.g
         sqrt = _sqrt; sin = _sin; cos = _cos; exp = _exp
 
         wx, wy, wz = m[0] - bg[0], m[1] - bg[1], m[2] - bg[2]
@@ -581,7 +528,7 @@ class PathFinder:
         still = (self.ew < 4.0 * self.nw + 0.0004 and
                  self.ea < 1.5 * self.na + 0.0225)
         self.static_t = self.static_t + dt if still else 0.0
-        static = self.static_t >= 1e9
+        static = self.static_t >= self._static_hold_s
 
         # --- attitude: gravity-aided complementary filter ---
         # Inline q_to_rot(self.q): compute rotation matrix directly (no tuple overhead)
@@ -596,7 +543,7 @@ class PathFinder:
 
         if fn > 1e-6:
             ux, uy, uz = fx / fn, fy / fn, fz / fn
-            r = (fn - g) / g15
+            r = (fn - g) / (0.15 * g)
             trust = exp(-r * r)
             ex = uy * vz - uz * vy
             ey = uz * vx - ux * vz
@@ -787,6 +734,7 @@ class PathFinder:
     def _blind(self, dt):
         if self.sink is not None:
             self.sink(1, 0, 0, dt, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        sqrt = _sqrt; sin = _sin; cos = _cos; exp = _exp
         if self.tb == 0.0:
             self.v_hold = self.vs[:]
             self.w_hold = self.ws[:]
@@ -1075,12 +1023,11 @@ class _TempDir:
         self.cleanup()
 
 
-def find_rest(inp, gyro_deg, dt_nom_ns, prm, n=200, step=50):
+def find_rest(rows, dt_nom_ns, prm, n=200, step=50):
     """Offline pre-pass: the quietest window of n consecutive valid samples
     (lowest mean per-axis gyro std, |f| close to g and steady).  Returns
     (gyro_mean, |f| mean, gyro_std) or None if no window is at rest.
     O(n) memory (a ring of the last n samples)."""
-    _, rows = open_rows(open_imu_csv(inp), gyro_deg)
     ring = [None] * n
     cnt = 0
     last_ts = None
@@ -1346,9 +1293,23 @@ def run(inp, out_path, prm, extrapolate=False, gyro_deg=False):
     """extrapolate=False (default, as the Track 3 FAQ requires): exactly one pose
     per input row; the blind segment's rows are present with invalid values and
     are dead-reckoned in place."""
+    if os.path.isfile(inp) and os.path.exists(out_path) and os.path.samefile(inp, out_path):
+        raise SystemExit("error: the output file is the input file: " + out_path)
+    # whatever _run opens is released here, also when it fails (Windows cannot
+    # delete the temporary files of a failed smoother pass while they are open)
+    cleanups = []
+    try:
+        return _run(inp, out_path, prm, extrapolate, gyro_deg, cleanups)
+    finally:
+        for release in reversed(cleanups):
+            release()
+
+
+def _run(inp, out_path, prm, extrapolate, gyro_deg, cleanups):
     t0 = time.perf_counter()
     est = PathFinder(prm)
     stream = open_imu_csv(inp)
+    cleanups.append(stream.close)
     fmt, rows = open_rows(stream, gyro_deg)
 
     # ---- buffer the first init_s seconds for alignment ----
@@ -1367,13 +1328,15 @@ def run(inp, out_path, prm, extrapolate=False, gyro_deg=False):
     dt_nom_ns = diffs[len(diffs) // 2] if diffs else 5000000
     est.initialise([m for _, m in head if m is not None], dt_nom_ns * 1e-9)
     rest = None
-    if prm["rest_search"] > 0.0 and not getattr(est, "init_static", False):
-        rest = find_rest(inp, gyro_deg, dt_nom_ns, prm)
+    if prm["rest_search"] > 0.0 and not est.init_static:
+        with open_imu_csv(inp) as pre:
+            rest = find_rest(open_rows(pre, gyro_deg)[1], dt_nom_ns, prm)
         if rest is not None:                          # gyro bias (and local g) from a rest window
             est.bg = list(rest[0])
             est.g = rest[1]
 
     out = open(out_path, "w", newline="\n")
+    cleanups.append(out.close)
     out.write("# timestamp tx ty tz qx qy qz qw\n")
     buf = []
     n_out = 0
@@ -1385,7 +1348,9 @@ def run(inp, out_path, prm, extrapolate=False, gyro_deg=False):
     if smooth:
         try:
             tmpdir = _TempDir(out_path)
+            cleanups.append(tmpdir.cleanup)
             t1 = open(os.path.join(tmpdir.name, "steps.bin"), "wb")
+            cleanups.append(t1.close)
         except OSError as ex:          # no usable temp space: causal single pass
             sys.stderr.write("[pathfinder] warning: %s; using causal (single-pass) mode\n" % ex)
             smooth = False
@@ -1462,7 +1427,6 @@ def run(inp, out_path, prm, extrapolate=False, gyro_deg=False):
         _smooth(os.path.join(tmpdir.name, "steps.bin"), tmpdir.name, out, prm, nsteps[1])
         tmpdir.cleanup()
     out.close()
-    stream.close()
     elapsed = time.perf_counter() - t0
     span = (last_ts - t_first) * 1e-9 if last_ts is not None else 0.0
     return dict(
@@ -1472,7 +1436,7 @@ def run(inp, out_path, prm, extrapolate=False, gyro_deg=False):
         extrapolated_rows=n_extra,
         nominal_rate_hz=round(1e9 / dt_nom_ns, 3),
         imu_span_s=round(span, 3),
-        static_initialisation=bool(getattr(est, "init_static", False)),
+        static_initialisation=est.init_static,
         invalid_rows=est.n_invalid,
         timestamp_gaps=est.n_gaps,
         spikes_rejected=est.n_spikes,
@@ -1484,14 +1448,17 @@ def run(inp, out_path, prm, extrapolate=False, gyro_deg=False):
         rotor_drag_model={
             "equation": "v_drag = drag_gain * f_lateral  (m/s per m/s^2)",
             "description": "Rotor-drag velocity aiding for multirotors. Thrust acts along a body-fixed axis; the accelerometer component perpendicular to thrust axis is rotor drag ~ -k * v_body, giving a drift-free velocity measurement from IMU alone.",
-            "detector": "Two-gated: (1) specific-force spread vs thrust axis (spread_lo=0.14 rad, spread_hi=0.26 rad); (2) rotor vibration accelerometer energy (vib_lo=0.8, vib_hi=1.2 m/s^2). Both gates must open for drag aiding to engage.",
-            "thrust_axis_tracking": "tau_n=20.0 s slow mean of specific-force direction",
-            "lateral_force_tracking": "tau_c=30.0 s offset tracking, tau_fd=0.6 s low-pass",
+            "detector": ("Two-gated: (1) specific-force spread vs thrust axis (spread_lo=%g rad, spread_hi=%g rad); "
+                         "(2) rotor vibration accelerometer energy (vib_lo=%g, vib_hi=%g m/s^2). "
+                         "Both gates must open for drag aiding to engage."
+                         % (prm["spread_lo"], prm["spread_hi"], prm["vib_lo"], prm["vib_hi"])),
+            "thrust_axis_tracking": "tau_n=%g s slow mean of specific-force direction" % prm["tau_n"],
+            "lateral_force_tracking": "tau_c=%g s offset tracking, tau_fd=%g s low-pass" % (prm["tau_c"], prm["tau_fd"]),
             "drag_warm_s": prm["drag_warm"],
         },
         smoothing="two-pass zero-phase" if smooth else "causal (single pass)",
         input_format=fmt.describe(),
-        gyro_bias_source=("initial static segment" if getattr(est, "init_static", False) else
+        gyro_bias_source=("initial static segment" if est.init_static else
                           ("rest window (gyro std %.4f rad/s)" % rest[2] if rest is not None else "none found")),
         runtime_s=round(elapsed, 4),
         runtime_ms_per_imu_second=round(1000.0 * elapsed / span, 3) if span > 0 else None,
@@ -1503,6 +1470,9 @@ def estimate(input_path, output_path="estimated_trajectory.txt", **overrides):
     """Importable entry point: degraded IMU file/folder/zip -> TUM trajectory file.
     Returns the run statistics.  Falls back to the causal single pass if the
     offline smoother fails for any reason, so a trajectory is always written."""
+    unknown = sorted(set(overrides) - set(DEFAULTS))
+    if unknown:
+        raise TypeError("unknown parameter(s): " + ", ".join(unknown))
     prm = dict(DEFAULTS)
     prm.update(overrides)
     return _run_safe(input_path, output_path, prm, False, False)
@@ -1571,6 +1541,8 @@ def parse_args(argv):
         elif key in _FLAGS:
             opt[key[2:].replace("-", "_")] = True
         elif key == "--set":
+            if val is not None:                       # --set=KEY=VAL
+                opt["set"].append(val)
             while i + 1 < len(argv) and "=" in argv[i + 1] and not argv[i + 1].startswith("-"):
                 i += 1
                 opt["set"].append(argv[i])
@@ -1578,7 +1550,7 @@ def parse_args(argv):
             unknown.append(a)
             nxt = argv[i + 1] if i + 1 < len(argv) else None
             if val is None and nxt is not None and not nxt.startswith("-") and \
-                    not any(c in nxt for c in "/\\.") and len(pos) >= 1:
+                    (nxt.isdigit() or (len(pos) >= 1 and not any(c in nxt for c in "/\\."))):
                 unknown.append(nxt)            # its value, e.g. "--threads 1"
                 i += 1
         else:
@@ -1615,7 +1587,10 @@ def main(argv=None):
         k, v = kv.split("=", 1)
         if k not in prm:
             raise SystemExit("unknown parameter " + k)
-        prm[k] = float(v)
+        try:
+            prm[k] = float(v)
+        except ValueError:
+            raise SystemExit("parameter %s needs a number, got %r" % (k, v))
     if opt.get("no_smooth"):
         prm["smooth"] = 0.0
     if opt.get("profile_memory"):

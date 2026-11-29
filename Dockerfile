@@ -2,8 +2,9 @@
 #
 # Build:   docker build -t pathfinder .
 # Run:     put evaluation_dataset.zip in a folder named data, then:
-#            docker run --rm -v "$PWD/data:/data" pathfinder evaluation_dataset.zip \
-#                   -o estimated_trajectory.txt --metadata metadata.json
+#            docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/data:/data" pathfinder \
+#                   evaluation_dataset.zip -o estimated_trajectory.txt --metadata metadata.json
+#          --user lets the non-root container write into your folder on Linux.
 #          Paths are relative to /data (the working directory). With no arguments the
 #          container finds imu0/data.csv under /data and writes estimated_trajectory.txt there.
 
@@ -18,7 +19,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DEBIAN_FRONTEND=noninteractive
 
-# create a non-root user for security (run as uid 1000)
+# create a non-root user for security
 RUN groupadd -r pathfinder && useradd -r -g pathfinder pathfinder
 
 COPY src/main.py /opt/pathfinder/main.py
@@ -32,6 +33,3 @@ WORKDIR /data
 USER pathfinder
 
 ENTRYPOINT ["python", "/opt/pathfinder/main.py"]
-
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s \
-    CMD python -c "import sys; sys.exit(0)" || exit 1

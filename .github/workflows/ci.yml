@@ -32,7 +32,7 @@ jobs:
       - name: Docker image builds and gives the same trajectory
         run: |
           docker build -t pathfinder .
-          docker run --rm -v /tmp/sim_mav:/data pathfinder /data -o /data/est_docker.txt
+          docker run --rm --user "$(id -u):$(id -g)" -v /tmp/sim_mav:/data pathfinder /data -o /data/est_docker.txt
           python - <<'EOF'
           # container libm may differ from the runner's in the last ulp:
           # require identical rows and timestamps, numbers within 1e-4

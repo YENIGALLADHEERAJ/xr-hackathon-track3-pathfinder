@@ -62,6 +62,8 @@ def main():
         print("%-22s %6.2f %8.1f %7.2f %7.2f %7.2f %8.2f %7.2f" % (
             os.path.basename(d), z, pu, r["ate_rmse_m"], r["checkpoint_err_mean_m"],
             r.get("blind5_rel_err_mean_m", float("nan")), r["dropout_err_mean_m"], r["rpe_rot_1s_deg"]))
+    if not rows:
+        raise SystemExit("no runs (folders with meta.json) found in " + a.runs)
     z, e = np.array(rows).T
     print("mean: zero %.3f  ATE %.3f  (%+.1f%% vs stand-still)" % (z.mean(), e.mean(), 100 * (e.mean() / z.mean() - 1)))
 
