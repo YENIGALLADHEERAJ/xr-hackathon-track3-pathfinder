@@ -13,6 +13,8 @@ team_name.zip
 
 The repository also contains `tools/` (validation only; numpy), a `Dockerfile`, CI, and `docs/`.
 
+**Download the submission bundle:** [`SRMIST_VIRTUALVANGUARDS.zip`](https://github.com/YENIGALLADHEERAJ/xr-hackathon-track3-pathfinder/releases/download/v1.0/SRMIST_VIRTUALVANGUARDS.zip) from the [v1.0 release](https://github.com/YENIGALLADHEERAJ/xr-hackathon-track3-pathfinder/releases/tag/v1.0), built from commit `2e7ffac` on the officially degraded EuRoC V1_02_medium sequence.
+
 ## Run
 
 ```bash
