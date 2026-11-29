@@ -69,7 +69,7 @@ It runs `main.py`, verifies the output against the input (one pose per IMU row, 
 | Estimate from the IMU file only | No other input is read |
 | Offline; future samples may be used | Two-pass zero-phase smoother |
 | ≤ 8 MB peak RAM, **measured at heap level** | **0.44–0.51 MB** heap peak while estimating (tracemalloc), constant in sequence length. |
-| ≤ 20 ms compute per 1 s of IMU, one thread | **~1.2–1.5 ms** per IMU-second, single thread |
+| ≤ 20 ms compute per 1 s of IMU, one thread | **~2.0 ms** per IMU-second with the smoother (~1.45 ms with `--no-smooth`), single thread |
 | SE(3)-aligned ATE and RPE (evo) | Output frame: z-up, gravity aligned, starting at the origin |
 
 ## Rotor-Drag Velocity Model (reported in `metadata.json`)

@@ -107,6 +107,7 @@ DEFAULTS = dict(
 
 GYRO_MAX = 40.0    # rad/s   beyond this a sample is considered garbage
 ACC_MAX = 200.0    # m/s^2
+_FLOOR = (0.5, 0.5, 0.5, 3.0, 3.0, 3.0)   # spike-gate floor per channel (gyro, accel)
 
 
 # --------------------------------------------------------------------------
@@ -383,8 +384,8 @@ class PathFinder:
         else:
             self.tb = 0.0
             self._propagate(dt, m)
-            if not synthetic:
-                self.last_good, self.last_good_ts = list(m), ts
+            if not synthetic:                # m is never mutated: no copy needed
+                self.last_good, self.last_good_ts = m, ts
 
     # ---------------- offline gap filling for invalid rows ----------------
     def _prevalid(self, m):
@@ -482,25 +483,31 @@ class PathFinder:
             self.rej = [0] * 6
             return m
         k = self._spike_k
-        a = min(1.0, dt / 0.5)
-        out = list(m)
+        a = dt / 0.5
+        if a > 1.0:
+            a = 1.0
+        out = None                          # copied only when a channel is replaced
         dn = self.dn
         rej = self.rej
         for i in range(6):
-            d = m[i] - ref[i]
-            floor = 0.5 if i < 3 else 3.0
+            mi = m[i]
+            ri = ref[i]
+            ad = abs(mi - ri)
+            dni = dn[i]
             # impulsive spike -> hold reference; a persistent level change
             # (3 consecutive rejections) is real and is accepted
-            if abs(d) > k * dn[i] + floor and rej[i] < 2:
-                out[i] = ref[i]
+            if ad > k * dni + _FLOOR[i] and rej[i] < 2:
+                if out is None:
+                    out = list(m)
+                out[i] = ri
                 rej[i] += 1
                 self.n_spikes += 1
             else:
                 if rej[i] == 0:
-                    dn[i] += a * (abs(d) - dn[i])
+                    dn[i] = dni + a * (ad - dni)
                 rej[i] = 0
-                ref[i] = m[i]
-        return out
+                ref[i] = mi
+        return m if out is None else out
 
     # ---------------- strapdown propagation with corrections ----------------
     def _propagate(self, dt, m):
@@ -515,8 +522,12 @@ class PathFinder:
         fx, fy, fz = m[3], m[4], m[5]
 
         # --- noise & static detection ---
-        a_n = min(1.0, dt / 2.0)
-        a_s = min(1.0, dt / 0.2)
+        a_n = dt / 2.0
+        if a_n > 1.0:
+            a_n = 1.0
+        a_s = dt / 0.2
+        if a_s > 1.0:
+            a_s = 1.0
         self.nw += a_n * ((dn[0] * dn[0] + dn[1] * dn[1] + dn[2] * dn[2]) - self.nw)
         self.na += a_n * ((dn[3] * dn[3] + dn[4] * dn[4] + dn[5] * dn[5]) - self.na)
         self.t_run += dt
@@ -531,17 +542,13 @@ class PathFinder:
         static = self.static_t >= self._static_hold_s
 
         # --- attitude: gravity-aided complementary filter ---
-        # Inline q_to_rot(self.q): compute rotation matrix directly (no tuple overhead)
         qw, qx, qy, qz = self._qw, self._qx, self._qy, self._qz
-        xx, yy, zz = qx * qx, qy * qy, qz * qz
-        xy, xz, yz = qx * qy, qx * qz, qy * qz
-        wxq, wyq, wzq = qw * qx, qw * qy, qw * qz
-        r20 = 2.0 * (xz - wyq)
-        r21 = 2.0 * (yz + wxq)
-        r22 = 1.0 - 2.0 * (xx + yy)
-        vx, vy, vz = r20, r21, r22           # estimated "up" in body
-
-        if fn > 1e-6:
+        # skipped when both gains are zero (the default in flight): it would only
+        # add 0 * error to the rate and the bias
+        if fn > 1e-6 and ((self._kp_static if static else self._kp) != 0.0 or self._ki != 0.0):
+            vx = 2.0 * (qx * qz - qw * qy)           # estimated "up" in body (row 2 of R)
+            vy = 2.0 * (qy * qz + qw * qx)
+            vz = 1.0 - 2.0 * (qx * qx + qy * qy)
             ux, uy, uz = fx / fn, fy / fn, fz / fn
             r = (fn - g) / (0.15 * g)
             trust = exp(-r * r)
@@ -558,7 +565,9 @@ class PathFinder:
             bg[2] -= ki * ez
 
         if static:                                       # gyro bias at rest
-            b = min(1.0, dt / 1.0)
+            b = dt / 1.0
+            if b > 1.0:
+                b = 1.0
             bg[0] += b * (m[0] - bg[0])
             bg[1] += b * (m[1] - bg[1])
             bg[2] += b * (m[2] - bg[2])
@@ -601,14 +610,16 @@ class PathFinder:
         r20 = 2.0 * (xz - wyq)
         r21 = 2.0 * (yz + wxq)
         r22 = 1.0 - 2.0 * (xx + yy)
-        vx, vy, vz = r20, r21, r22
 
-        tba = 0.5 if static else self._tau_ba
-        b = min(1.0, dt / tba)
-        ba[0] += b * (fx - g * vx - ba[0])
-        ba[1] += b * (fy - g * vy - ba[1])
-        ba[2] += b * (fz - g * vz - ba[2])
-        bx, by, bz = fx - ba[0], fy - ba[1], fz - ba[2]
+        b = dt / (0.5 if static else self._tau_ba)
+        if b > 1.0:
+            b = 1.0
+        ba0, ba1, ba2 = ba
+        ba0 += b * (fx - g * r20 - ba0)
+        ba1 += b * (fy - g * r21 - ba1)
+        ba2 += b * (fz - g * r22 - ba2)
+        ba[0], ba[1], ba[2] = ba0, ba1, ba2
+        bx, by, bz = fx - ba0, fy - ba1, fz - ba2
         ax = r00 * bx + r01 * by + r02 * bz
         ay = r10 * bx + r11 * by + r12 * bz
         az = r20 * bx + r21 * by + r22 * bz - g

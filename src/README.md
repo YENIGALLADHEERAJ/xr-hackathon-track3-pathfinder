@@ -13,11 +13,11 @@ python main.py evaluation_dataset.zip -o estimated_trajectory.txt --metadata met
 | Budget | Limit | Measured |
 |--------|-------|----------|
 | Peak RAM (heap: data structures, buffers, estimation) | ≤ 8 MB | **0.44–0.51 MB**, constant in sequence length (streaming; I/O in 256–512-record batches). Python compiling the script itself transiently needs ~4.6 MB more, before estimation starts. |
-| Compute per 1 s of IMU | ≤ 20 ms | **~1.2–1.5 ms** (aggressive optimization: `__slots__`, separate quaternion float attributes, inlined `q_to_rot`/`q_integrate`/`_gate`, module-level math aliases, precomputed inverse time constants, inline `min()`) |
-| Total runtime (83.5 s V1_02 sequence) | < 1.5 s | **~0.13–0.23 s** |
+| Compute per 1 s of IMU | ≤ 20 ms | **~2.0 ms** with the two-pass smoother, ~1.45 ms with `--no-smooth` (`__slots__`, inlined quaternion and rotation math, cached parameters, the gravity correction skipped while its gains are zero) |
+| Total runtime (83.5 s V1_02 sequence) | < 1.5 s | **~0.17 s** (83.5 s × ~2.0 ms) |
 | Threads | 1 | 1 |
 
-Measured on Windows 11 with Python 3.11 on real EuRoC flights degraded with `degrade_imu.py`, two-pass smoother on (default). Track 3 FAQ measures the 8 MB at heap level, not process RSS.
+Heap measured on real EuRoC flights degraded with `degrade_imu.py`; compute measured on a simulated 200 Hz, 120 s degraded flight (`tools/simulate.py --profile mav --seed 11 --failure nan`), best of 5, Python 3.11, Windows 11 on an AMD Ryzen 9 9955HX, two-pass smoother on (default); CI checks the same run on Linux. Track 3 FAQ measures the 8 MB at heap level, not process RSS.
 
 ## Run
 
@@ -157,5 +157,5 @@ CollegeName_TeamName.zip
 | Estimate from IMU file only | No other input read |
 | Offline; future samples allowed | Two-pass zero-phase smoother |
 | ≤ 8 MB peak RAM (heap level) | 0.44–0.51 MB heap peak |
-| ≤ 20 ms compute per 1 s IMU, one thread | ~1.2–1.5 ms per IMU-second, single thread |
+| ≤ 20 ms compute per 1 s IMU, one thread | ~2.0 ms per IMU-second, single thread |
 | SE(3)-aligned ATE/RPE output | z-up, gravity-aligned, origin = start |
